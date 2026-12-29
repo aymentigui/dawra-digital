@@ -14,7 +14,7 @@ export async function GET(req: NextRequest) {
   const supabase = getSupabaseAdmin();
   const { data: keyRow } = await supabase
     .from('license_keys')
-    .select('id, is_active, device_cookie_hash, device_hash, device_label')
+    .select('id, is_active')
     .eq('id', session.keyId)
     .maybeSingle();
 
@@ -22,13 +22,22 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Key revoked' }, { status: 403 });
   }
 
+  const { data: devRow } = await supabase
+    .from('key_devices')
+    .select('id, is_active, device_cookie_hash, device_hash, device_label')
+    .eq('id', session.deviceId)
+    .eq('key_id', session.keyId)
+    .maybeSingle();
+
   const currentCookie = req.cookies.get(DEVICE_COOKIE)?.value;
   const currentCookieHash = currentCookie ? sha256(currentCookie) : '';
-  const deviceStillValid =
-    (keyRow.device_cookie_hash && keyRow.device_cookie_hash === currentCookieHash) ||
-    (keyRow.device_hash && keyRow.device_hash === session.deviceHash);
+  const deviceValid =
+    devRow &&
+    devRow.is_active &&
+    ((devRow.device_cookie_hash && devRow.device_cookie_hash === currentCookieHash) ||
+      (devRow.device_hash && devRow.device_hash === session.deviceHash));
 
-  if (!deviceStillValid) {
+  if (!deviceValid) {
     return NextResponse.json({ error: 'Device revoked' }, { status: 403 });
   }
 
@@ -52,12 +61,11 @@ export async function GET(req: NextRequest) {
 
   const arrayBuffer = await fileBlob.arrayBuffer();
 
-  // Log read event quietly (non-blocking feel)
   await supabase.from('access_logs').insert({
     key_id: keyRow.id,
     event: 'READ_BOOK',
     ip: getClientIp(req),
-    device_label: keyRow.device_label || '',
+    device_label: devRow.device_label || '',
   });
 
   return new NextResponse(arrayBuffer, {

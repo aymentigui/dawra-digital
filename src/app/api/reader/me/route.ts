@@ -14,7 +14,7 @@ export async function GET(req: NextRequest) {
   const supabase = getSupabaseAdmin();
   const { data: keyRow } = await supabase
     .from('license_keys')
-    .select('id, license_key, buyer_name, buyer_phone, is_active, device_cookie_hash, device_hash, device_label')
+    .select('id, license_key, buyer_name, buyer_phone, is_active')
     .eq('id', session.keyId)
     .maybeSingle();
 
@@ -22,14 +22,24 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: false, error: 'REVOKED' }, { status: 403 });
   }
 
+  // Verify this specific device row is still present & active in key_devices
+  const { data: devRow } = await supabase
+    .from('key_devices')
+    .select('id, is_active, device_cookie_hash, device_hash, device_label')
+    .eq('id', session.deviceId)
+    .eq('key_id', session.keyId)
+    .maybeSingle();
+
   const currentCookie = req.cookies.get(DEVICE_COOKIE)?.value;
   const currentCookieHash = currentCookie ? sha256(currentCookie) : '';
-  const deviceStillValid =
-    (keyRow.device_cookie_hash && keyRow.device_cookie_hash === currentCookieHash) ||
-    (keyRow.device_hash && keyRow.device_hash === session.deviceHash);
+  const deviceValid =
+    devRow &&
+    devRow.is_active &&
+    ((devRow.device_cookie_hash && devRow.device_cookie_hash === currentCookieHash) ||
+      (devRow.device_hash && devRow.device_hash === session.deviceHash));
 
-  if (!deviceStillValid) {
-    return NextResponse.json({ ok: false, error: 'DEVICE_CHANGED' }, { status: 403 });
+  if (!deviceValid) {
+    return NextResponse.json({ ok: false, error: 'DEVICE_REVOKED' }, { status: 403 });
   }
 
   const { data: book } = await supabase
@@ -45,7 +55,7 @@ export async function GET(req: NextRequest) {
         buyerName: keyRow.buyer_name,
         buyerPhone: keyRow.buyer_phone,
         licenseKey: keyRow.license_key,
-        deviceLabel: keyRow.device_label,
+        deviceLabel: devRow.device_label,
         ip: getClientIp(req),
       },
       book: book || {

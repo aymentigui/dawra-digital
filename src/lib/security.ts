@@ -6,8 +6,15 @@ export const READER_COOKIE = 'cs_reader_session';
 export const DEVICE_COOKIE = 'cs_device_token';
 export const ADMIN_COOKIE = 'cs_admin_session';
 
-function getSecret() {
-  return process.env.SESSION_SECRET || 'dev-fallback-change-session-secret-please';
+function getSecret(): string {
+  const secret = process.env.SESSION_SECRET;
+  if (!secret || secret.length < 16) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('SESSION_SECRET env var must be set (min 16 chars) in production');
+    }
+    return 'dev-only-local-fallback-secret-12345';
+  }
+  return secret;
 }
 
 export function sha256(value: string): string {
@@ -53,6 +60,7 @@ export function verifySignedPayload<T>(token: string | undefined | null): T | nu
 
 export interface ReaderSession {
   keyId: string;
+  deviceId: string;
   licenseKey: string;
   deviceCookieHash: string;
   deviceHash: string;

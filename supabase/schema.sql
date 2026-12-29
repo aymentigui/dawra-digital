@@ -5,13 +5,14 @@
 
 create extension if not exists "pgcrypto";
 
--- 1) License Keys table (1 Key = 1 Device by default)
+-- 1) License Keys table (supports 1 or multiple devices via max_devices)
 create table if not exists public.license_keys (
   id uuid primary key default gen_random_uuid(),
   license_key text not null unique,
   buyer_name text not null,
   buyer_phone text not null default '',
   notes text not null default '',
+  max_devices integer not null default 1,
   is_active boolean not null default true,
   device_hash text,
   device_cookie_hash text,
@@ -20,6 +21,19 @@ create table if not exists public.license_keys (
   last_seen_at timestamptz,
   last_ip text,
   created_at timestamptz not null default now()
+);
+
+-- 1b) Authorized devices per key (multi-device tracking + per-device block/kick)
+create table if not exists public.key_devices (
+  id uuid primary key default gen_random_uuid(),
+  key_id uuid not null references public.license_keys(id) on delete cascade,
+  device_hash text not null,
+  device_cookie_hash text not null,
+  device_label text not null default 'Unknown Device',
+  is_active boolean not null default true,
+  last_ip text not null default '',
+  first_seen_at timestamptz not null default now(),
+  last_seen_at timestamptz not null default now()
 );
 
 -- 2) Pending Device Transfer Requests
@@ -71,6 +85,7 @@ create index if not exists idx_access_logs_key on public.access_logs (key_id, cr
 
 -- Lock down all tables from anonymous client access (API routes use SUPABASE_SERVICE_ROLE_KEY)
 alter table public.license_keys enable row level security;
+alter table public.key_devices enable row level security;
 alter table public.device_requests enable row level security;
 alter table public.book_settings enable row level security;
 alter table public.access_logs enable row level security;

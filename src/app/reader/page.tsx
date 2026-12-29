@@ -196,10 +196,22 @@ export default function ReaderPage() {
 
         const pdfBytes = new Uint8Array(await pdfRes.arrayBuffer());
         const pdfjs = await import('pdfjs-dist');
-        pdfjs.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjs.version}/pdf.worker.min.mjs`;
+        pdfjs.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
 
-        const loadedPdf = await pdfjs.getDocument({ data: pdfBytes }).promise;
-        if (!active) return;
+        const loadedPdf = await pdfjs.getDocument({
+          data: pdfBytes,
+          cMapUrl: '/pdfjs/cmaps/',
+          cMapPacked: true,
+          standardFontDataUrl: '/pdfjs/standard_fonts/',
+          // Draw embedded glyph outlines directly on Canvas instead of browser FontFace/fillText
+          // so Arabic ligatures, PUA subsets (e.g. Cairo/Tajawal), and letter spacing never break.
+          disableFontFace: true,
+          useSystemFonts: false,
+        }).promise;
+        if (!active) {
+          loadedPdf.destroy?.();
+          return;
+        }
         pdfDocRef.current = loadedPdf;
         setNumPages(loadedPdf.numPages);
         setLoading(false);

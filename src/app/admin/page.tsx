@@ -17,7 +17,20 @@ import {
   Loader2,
   Search,
   MessageSquare,
+  ChevronDown,
+  ChevronUp,
+  BookOpen,
 } from 'lucide-react';
+
+interface DeviceRow {
+  id: string;
+  key_id: string;
+  device_label: string;
+  is_active: boolean;
+  last_ip: string;
+  first_seen_at?: string;
+  last_seen_at: string;
+}
 
 interface KeyRow {
   id: string;
@@ -25,12 +38,13 @@ interface KeyRow {
   buyer_name: string;
   buyer_phone: string;
   notes: string;
+  max_devices: number;
   is_active: boolean;
   device_label: string | null;
-  device_locked_at: string | null;
   last_seen_at: string | null;
   last_ip: string | null;
   created_at: string;
+  devices: DeviceRow[];
 }
 
 interface DeviceReq {
@@ -40,11 +54,15 @@ interface DeviceReq {
   request_ip: string;
   status: 'PENDING' | 'APPROVED' | 'REJECTED';
   created_at: string;
+  active_devices_count: number;
+  total_devices_count: number;
+  current_devices: DeviceRow[];
   license_keys: {
+    id: string;
     license_key: string;
     buyer_name: string;
     buyer_phone: string;
-    device_label: string | null;
+    max_devices: number;
   } | null;
 }
 
@@ -55,11 +73,16 @@ interface Stats {
   pendingRequests: number;
 }
 
+type AdminTab = 'KEYS' | 'REQUESTS' | 'BOOK';
+
 export default function AdminPage() {
   const [authed, setAuthed] = useState(false);
   const [checking, setChecking] = useState(true);
   const [password, setPassword] = useState('');
   const [loginErr, setLoginErr] = useState<string | null>(null);
+
+  const [tab, setTab] = useState<AdminTab>('KEYS');
+  const [expandedKeyId, setExpandedKeyId] = useState<string | null>(null);
 
   const [keys, setKeys] = useState<KeyRow[]>([]);
   const [requests, setRequests] = useState<DeviceReq[]>([]);
@@ -71,6 +94,7 @@ export default function AdminPage() {
   const [buyerName, setBuyerName] = useState('');
   const [buyerPhone, setBuyerPhone] = useState('');
   const [notes, setNotes] = useState('');
+  const [maxDevices, setMaxDevices] = useState(1);
   const [creating, setCreating] = useState(false);
 
   // Book upload form
@@ -139,7 +163,7 @@ export default function AdminPage() {
     const res = await fetch('/api/admin/keys', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ buyerName, buyerPhone, notes }),
+      body: JSON.stringify({ buyerName, buyerPhone, notes, maxDevices }),
     });
     const data = await res.json();
     setCreating(false);
@@ -147,6 +171,7 @@ export default function AdminPage() {
       setBuyerName('');
       setBuyerPhone('');
       setNotes('');
+      setMaxDevices(1);
       showToast(`تم توليد المفتاح: ${data.key.license_key}`);
       loadAll();
     } else {
@@ -161,19 +186,27 @@ export default function AdminPage() {
       body: JSON.stringify({ id, action, ...extra }),
     });
     if (res.ok) {
-      showToast('تم تحديث المفتاح بنجاح ✓');
+      showToast('تم التحديث بنجاح ✓');
       loadAll();
+    } else {
+      showToast('حدث خطأ أثناء التحديث');
     }
   }
 
-  async function handleRequest(id: string, decision: 'APPROVE' | 'REJECT') {
+  async function handleRequest(id: string, decision: 'APPROVE_ADD' | 'APPROVE_REPLACE' | 'REJECT') {
     const res = await fetch('/api/admin/requests', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id, decision }),
     });
     if (res.ok) {
-      showToast(decision === 'APPROVE' ? 'تمت الموافقة ونقل الجهاز ✓' : 'تم رفض الطلب');
+      showToast(
+        decision === 'APPROVE_ADD'
+          ? 'تمت إضافة الجهاز الجديد ورفع الحد ✓'
+          : decision === 'APPROVE_REPLACE'
+          ? 'تم استبدال الجهاز القديم بالجديد ✓'
+          : 'تم رفض الطلب'
+      );
       loadAll();
     }
   }
@@ -202,7 +235,7 @@ export default function AdminPage() {
     const appUrl =
       process.env.NEXT_PUBLIC_APP_URL ||
       (typeof window !== 'undefined' ? window.location.origin : '');
-    const msg = `أهلاً بك ${k.buyer_name} في ConanStore 👋\n\n📘 هذا رابط القارئ المحمي الخاص بك:\n${appUrl}\n\n🔑 مفتاح التفعيل الخاص بك:\n${k.license_key}\n\n📌 ملاحظة: المفتاح مرتبط بجهاز واحد فقط ومطبوع باسمك لحماية نسختك. أي تحديث جديد للكتاب يظهر لك تلقائياً داخل القارئ!`;
+    const msg = `أهلاً بك ${k.buyer_name} في ConanStore 👋\n\n📘 هذا رابط القارئ المحمي الخاص بك:\n${appUrl}\n\n🔑 مفتاح التفعيل الخاص بك:\n${k.license_key}\n\n📱 عدد الأجهزة المسموح بها: ${k.max_devices || 1}\n📌 ملاحظة: المفتاح مطبوع باسمك لحماية نسختك، وأي تحديث جديد للكتاب يظهر لك تلقائياً داخل القارئ!`;
     navigator.clipboard.writeText(msg);
     showToast('تم نسخ رسالة التسليم للزبون ✓');
   }
@@ -269,10 +302,10 @@ export default function AdminPage() {
         <div>
           <h1 className="text-2xl font-black flex items-center gap-2.5">
             <ShieldCheck className="w-7 h-7 text-sky-400" />
-            إدارة مفاتيح الدليل المحمي
+            لوحة تحكم الدليل المحمي
           </h1>
           <p className="text-xs text-slate-400 mt-1">
-            توليد المفاتيح • الموافقة على الأجهزة • رفع إصدارات PDF الجديدة
+            تحكم كامل في المفاتيح • أجهزة متعددة • الموافقة والإخراج الفوري
           </p>
         </div>
         <button
@@ -292,8 +325,8 @@ export default function AdminPage() {
         {[
           { label: 'إجمالي المفاتيح', val: stats.total, color: 'text-white' },
           { label: 'المفاتيح النشطة', val: stats.active, color: 'text-emerald-400' },
-          { label: 'أجهزة مربوطة', val: stats.locked, color: 'text-sky-400' },
-          { label: 'طلبات تغيير جهاز', val: stats.pendingRequests, color: 'text-amber-400' },
+          { label: 'أجهزة نشطة مربوطة', val: stats.locked, color: 'text-sky-400' },
+          { label: 'طلبات أجهزة معلّقة', val: stats.pendingRequests, color: 'text-amber-400' },
         ].map((s) => (
           <div key={s.label} className="bg-slate-900/90 border border-slate-800 rounded-2xl p-4">
             <div className={`text-3xl font-black font-mono ${s.color}`}>{s.val}</div>
@@ -302,99 +335,447 @@ export default function AdminPage() {
         ))}
       </div>
 
-      {/* Pending Device Transfer Requests */}
-      {pendingReqs.length > 0 && (
-        <section className="bg-amber-500/10 border border-amber-500/35 rounded-3xl p-5 space-y-3">
-          <h2 className="font-black text-amber-300 flex items-center gap-2">
-            <Smartphone className="w-5 h-5" />
-            طلبات تغيير الجهاز بانتظار موافقتك ({pendingReqs.length})
-          </h2>
-          <div className="space-y-2.5">
-            {pendingReqs.map((r) => (
-              <div
-                key={r.id}
-                className="bg-slate-950/70 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3"
-              >
-                <div className="text-sm space-y-1">
-                  <div className="font-bold text-white">
-                    {r.license_keys?.buyer_name}{' '}
-                    <span dir="ltr" className="text-sky-400 font-mono text-xs mr-2">
-                      {r.license_keys?.license_key}
-                    </span>
-                  </div>
-                  <div className="text-xs text-slate-400">
-                    من: {r.license_keys?.device_label || 'غير محدد'} ← إلى:{' '}
-                    <span className="text-amber-300 font-bold">{r.new_device_label}</span> ({r.request_ip})
-                  </div>
-                </div>
-                <div className="flex gap-2">
-                  <button
-                    onClick={() => handleRequest(r.id, 'APPROVE')}
-                    className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs inline-flex items-center gap-1"
-                  >
-                    <Check className="w-4 h-4" /> موافقة
-                  </button>
-                  <button
-                    onClick={() => handleRequest(r.id, 'REJECT')}
-                    className="px-4 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 font-bold text-xs inline-flex items-center gap-1"
-                  >
-                    <X className="w-4 h-4" /> رفض
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
+      {/* Dedicated Tabs */}
+      <div className="flex flex-wrap gap-2 bg-slate-900/80 border border-slate-800 p-1.5 rounded-2xl">
+        <button
+          onClick={() => setTab('KEYS')}
+          className={`flex-1 min-w-[140px] py-2.5 px-4 rounded-xl text-sm font-black inline-flex items-center justify-center gap-2 transition ${
+            tab === 'KEYS'
+              ? 'bg-sky-500 text-slate-950 shadow'
+              : 'text-slate-300 hover:bg-slate-800'
+          }`}
+        >
+          <KeyRound className="w-4 h-4" />
+          المفاتيح والأجهزة ({keys.length})
+        </button>
 
-      {/* Top Row: Generate Key + Upload PDF */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        {/* Create Key */}
-        <section className="bg-slate-900/90 border border-slate-800 rounded-3xl p-5">
-          <h2 className="font-black text-base mb-4 flex items-center gap-2">
-            <KeyRound className="w-5 h-5 text-sky-400" />
-            توليد مفتاح جديد لزبون
-          </h2>
-          <form onSubmit={handleCreateKey} className="space-y-3">
-            <input
-              required
-              value={buyerName}
-              onChange={(e) => setBuyerName(e.target.value)}
-              placeholder="اسم الزبون (سيظهر في العلامة المائية)"
-              className="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm outline-none focus:border-sky-400"
-            />
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <button
+          onClick={() => setTab('REQUESTS')}
+          className={`flex-1 min-w-[150px] py-2.5 px-4 rounded-xl text-sm font-black inline-flex items-center justify-center gap-2 transition ${
+            tab === 'REQUESTS'
+              ? 'bg-amber-400 text-slate-950 shadow'
+              : 'text-slate-300 hover:bg-slate-800'
+          }`}
+        >
+          <Smartphone className="w-4 h-4" />
+          طلبات الأجهزة
+          {pendingReqs.length > 0 && (
+            <span className="px-2 py-0.5 rounded-full text-xs font-mono bg-rose-500 text-white">
+              {pendingReqs.length}
+            </span>
+          )}
+        </button>
+
+        <button
+          onClick={() => setTab('BOOK')}
+          className={`flex-1 min-w-[140px] py-2.5 px-4 rounded-xl text-sm font-black inline-flex items-center justify-center gap-2 transition ${
+            tab === 'BOOK'
+              ? 'bg-emerald-500 text-slate-950 shadow'
+              : 'text-slate-300 hover:bg-slate-800'
+          }`}
+        >
+          <BookOpen className="w-4 h-4" />
+          الكتاب والإصدارات
+        </button>
+      </div>
+
+      {/* ==================== TAB 1: KEYS & MULTI-DEVICE MANAGEMENT ==================== */}
+      {tab === 'KEYS' && (
+        <div className="space-y-5">
+          {/* Create Key Card */}
+          <section className="bg-slate-900/90 border border-slate-800 rounded-3xl p-5">
+            <h2 className="font-black text-base mb-4 flex items-center gap-2">
+              <KeyRound className="w-5 h-5 text-sky-400" />
+              توليد مفتاح جديد لزبون
+            </h2>
+            <form onSubmit={handleCreateKey} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+              <input
+                required
+                value={buyerName}
+                onChange={(e) => setBuyerName(e.target.value)}
+                placeholder="اسم الزبون (يظهر بالعلامة المائية)"
+                className="px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm outline-none focus:border-sky-400"
+              />
               <input
                 value={buyerPhone}
                 onChange={(e) => setBuyerPhone(e.target.value)}
-                placeholder="رقم الهاتف / حساب IG (اختياري)"
-                className="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm outline-none focus:border-sky-400"
+                placeholder="الهاتف / IG (اختياري)"
+                className="px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm outline-none focus:border-sky-400"
               />
               <input
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="ملاحظة (BaridiMob / CCP...)"
-                className="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm outline-none focus:border-sky-400"
+                placeholder="ملاحظة (BaridiMob / CCP)"
+                className="px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm outline-none focus:border-sky-400"
               />
-            </div>
-            <button
-              disabled={creating}
-              type="submit"
-              className="w-full py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-black text-sm inline-flex items-center justify-center gap-2 transition"
-            >
-              {creating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-              توليد Key جديد
-            </button>
-          </form>
-        </section>
+              <div className="flex items-center gap-2 bg-slate-950 border border-slate-700 rounded-xl px-3">
+                <span className="text-xs text-slate-400 whitespace-nowrap">عدد الأجهزة:</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={20}
+                  value={maxDevices}
+                  onChange={(e) => setMaxDevices(Math.max(1, Math.min(20, Number(e.target.value) || 1)))}
+                  className="w-full py-2 bg-transparent text-center font-mono font-bold text-sky-300 outline-none"
+                />
+              </div>
+              <button
+                disabled={creating}
+                type="submit"
+                className="py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-black text-sm inline-flex items-center justify-center gap-2 transition"
+              >
+                {creating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+                توليد Key
+              </button>
+            </form>
+          </section>
 
-        {/* Upload PDF */}
-        <section className="bg-slate-900/90 border border-slate-800 rounded-3xl p-5">
-          <h2 className="font-black text-base mb-4 flex items-center gap-2">
+          {/* Keys List with Expandable Devices */}
+          <section className="bg-slate-900/90 border border-slate-800 rounded-3xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="font-black text-base">جميع المفاتيح ({filteredKeys.length})</h2>
+              <div className="relative w-full sm:w-64">
+                <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+                <input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="بحث بالاسم أو المفتاح..."
+                  className="w-full pr-9 pl-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs outline-none focus:border-sky-400"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              {filteredKeys.map((k) => {
+                const activeCount = (k.devices || []).filter((d) => d.is_active).length;
+                const isOpen = expandedKeyId === k.id;
+                return (
+                  <div
+                    key={k.id}
+                    className="bg-slate-950/75 border border-slate-800 rounded-2xl overflow-hidden"
+                  >
+                    {/* Key Summary Row */}
+                    <div className="p-4 flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-3 min-w-0">
+                        <div>
+                          <div className="font-bold text-white flex items-center gap-2">
+                            {k.buyer_name}
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                                k.is_active
+                                  ? 'bg-emerald-500/15 text-emerald-300'
+                                  : 'bg-rose-500/15 text-rose-300'
+                              }`}
+                            >
+                              {k.is_active ? 'نشط' : 'موقوف'}
+                            </span>
+                          </div>
+                          {k.buyer_phone && (
+                            <div className="text-xs text-slate-400 mt-0.5">{k.buyer_phone}</div>
+                          )}
+                        </div>
+
+                        <button
+                          onClick={() => {
+                            navigator.clipboard.writeText(k.license_key);
+                            showToast('تم نسخ المفتاح ✓');
+                          }}
+                          dir="ltr"
+                          className="font-mono text-xs bg-slate-900 border border-slate-700 px-3 py-1.5 rounded-lg text-sky-300 inline-flex items-center gap-1.5 hover:border-sky-400"
+                        >
+                          {k.license_key}
+                          <Copy className="w-3 h-3" />
+                        </button>
+
+                        {/* Devices count + quick +/- max limit */}
+                        <div className="inline-flex items-center gap-1.5 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs">
+                          <Smartphone className="w-3.5 h-3.5 text-amber-400" />
+                          <span className="font-mono font-bold text-white">
+                            {activeCount}/{k.max_devices}
+                          </span>
+                          <button
+                            onClick={() =>
+                              keyAction(k.id, 'SET_MAX_DEVICES', {
+                                maxDevices: Math.max(1, k.max_devices - 1),
+                              })
+                            }
+                            className="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 font-bold text-slate-300"
+                            title="إنقاص الحد"
+                          >
+                            -
+                          </button>
+                          <button
+                            onClick={() =>
+                              keyAction(k.id, 'SET_MAX_DEVICES', {
+                                maxDevices: Math.min(20, k.max_devices + 1),
+                              })
+                            }
+                            className="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 font-bold text-emerald-300"
+                            title="زيادة الحد"
+                          >
+                            +
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Actions */}
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          onClick={() => setExpandedKeyId(isOpen ? null : k.id)}
+                          className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold inline-flex items-center gap-1"
+                        >
+                          الأجهزة ({(k.devices || []).length})
+                          {isOpen ? (
+                            <ChevronUp className="w-3.5 h-3.5" />
+                          ) : (
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                        <button
+                          onClick={() => copyDmMessage(k)}
+                          title="نسخ رسالة التسليم"
+                          className="p-2 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300"
+                        >
+                          <MessageSquare className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={() => keyAction(k.id, 'RESET_DEVICE')}
+                          title="إخراج كل الأجهزة"
+                          className="p-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300"
+                        >
+                          <RotateCcw className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={() => keyAction(k.id, 'TOGGLE_ACTIVE', { isActive: !k.is_active })}
+                          title={k.is_active ? 'إيقاف المفتاح' : 'تفعيل المفتاح'}
+                          className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
+                        >
+                          <Ban className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={() => {
+                            if (confirm(`حذف مفتاح ${k.buyer_name}؟`)) keyAction(k.id, 'DELETE');
+                          }}
+                          title="حذف المفتاح"
+                          className="p-2 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Expanded Per-Device Control Panel */}
+                    {isOpen && (
+                      <div className="border-t border-slate-800 bg-slate-900/50 p-4 space-y-2.5">
+                        {(k.devices || []).length === 0 ? (
+                          <p className="text-xs text-slate-500">
+                            لم يدخل الزبون بأي جهاز بعد.
+                          </p>
+                        ) : (
+                          k.devices.map((d) => (
+                            <div
+                              key={d.id}
+                              className="flex flex-wrap items-center justify-between gap-2 bg-slate-950/90 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs"
+                            >
+                              <div className="flex items-center gap-3">
+                                <Smartphone
+                                  className={`w-4 h-4 ${
+                                    d.is_active ? 'text-emerald-400' : 'text-rose-400'
+                                  }`}
+                                />
+                                <div>
+                                  <div className="font-bold text-white flex items-center gap-2">
+                                    {d.device_label}
+                                    <span
+                                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                        d.is_active
+                                          ? 'bg-emerald-500/15 text-emerald-300'
+                                          : 'bg-rose-500/15 text-rose-300'
+                                      }`}
+                                    >
+                                      {d.is_active ? 'مسموح' : 'محظور'}
+                                    </span>
+                                  </div>
+                                  <div className="text-slate-500 font-mono text-[11px]">
+                                    IP: {d.last_ip || '—'} • آخر ظهور:{' '}
+                                    {d.last_seen_at
+                                      ? new Date(d.last_seen_at).toLocaleString('fr-DZ')
+                                      : '—'}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  onClick={() =>
+                                    keyAction(k.id, 'TOGGLE_DEVICE', {
+                                      deviceId: d.id,
+                                      isActive: !d.is_active,
+                                    })
+                                  }
+                                  className={`px-3 py-1.5 rounded-lg font-bold ${
+                                    d.is_active
+                                      ? 'bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
+                                      : 'bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                                  }`}
+                                >
+                                  {d.is_active ? 'حظر الجهاز' : 'تفعيل الجهاز'}
+                                </button>
+                                <button
+                                  onClick={() =>
+                                    keyAction(k.id, 'REMOVE_DEVICE', { deviceId: d.id })
+                                  }
+                                  className="px-3 py-1.5 rounded-lg bg-rose-500/15 text-rose-300 hover:bg-rose-500/25 font-bold"
+                                >
+                                  إخراج
+                                </button>
+                              </div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {filteredKeys.length === 0 && (
+                <div className="py-10 text-center text-slate-500 text-sm">
+                  لا توجد مفاتيح مطابقة — ولّد أول مفتاح من الأعلى!
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* ==================== TAB 2: DEDICATED DEVICE REQUESTS ==================== */}
+      {tab === 'REQUESTS' && (
+        <section className="bg-slate-900/90 border border-slate-800 rounded-3xl p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="font-black text-base flex items-center gap-2">
+              <Smartphone className="w-5 h-5 text-amber-400" />
+              طلبات الأجهزة ({requests.length})
+            </h2>
+            <span className="text-xs text-slate-400">
+              معلّقة الآن: <strong className="text-amber-300">{pendingReqs.length}</strong>
+            </span>
+          </div>
+
+          <div className="space-y-3">
+            {requests.map((r) => (
+              <div
+                key={r.id}
+                className={`rounded-2xl p-4 border space-y-3 ${
+                  r.status === 'PENDING'
+                    ? 'bg-amber-500/10 border-amber-500/40'
+                    : 'bg-slate-950/60 border-slate-800 opacity-75'
+                }`}
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-black text-white">
+                        {r.license_keys?.buyer_name || 'زبون'}
+                      </span>
+                      <span dir="ltr" className="font-mono text-xs bg-slate-900 border border-slate-700 px-2 py-0.5 rounded text-sky-300">
+                        {r.license_keys?.license_key}
+                      </span>
+                      <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-900 border border-slate-700 text-amber-300">
+                        الأجهزة الحالية: {r.active_devices_count} / {r.license_keys?.max_devices || 1}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                          r.status === 'PENDING'
+                            ? 'bg-amber-400 text-slate-950'
+                            : r.status === 'APPROVED'
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : 'bg-rose-500/20 text-rose-300'
+                        }`}
+                      >
+                        {r.status === 'PENDING'
+                          ? 'بانتظار الموافقة'
+                          : r.status === 'APPROVED'
+                          ? 'تمت الموافقة'
+                          : 'مرفوض'}
+                      </span>
+                    </div>
+
+                    <div className="text-xs text-slate-300">
+                      الجهاز الجديد المطلوب:{' '}
+                      <strong className="text-amber-200">{r.new_device_label}</strong>{' '}
+                      <span className="text-slate-500 font-mono">
+                        ({r.request_ip} • {new Date(r.created_at).toLocaleString('fr-DZ')})
+                      </span>
+                    </div>
+
+                    {(r.current_devices || []).length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {r.current_devices.map((cd) => (
+                          <span
+                            key={cd.id}
+                            className={`text-[11px] px-2 py-0.5 rounded-lg border ${
+                              cd.is_active
+                                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                                : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+                            }`}
+                          >
+                            {cd.device_label} ({cd.is_active ? 'نشط' : 'محظور'})
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {r.status === 'PENDING' && (
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        onClick={() => handleRequest(r.id, 'APPROVE_ADD')}
+                        className="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs inline-flex items-center gap-1"
+                      >
+                        <Check className="w-4 h-4" />
+                        إضافة الجهاز (+1)
+                      </button>
+                      <button
+                        onClick={() => handleRequest(r.id, 'APPROVE_REPLACE')}
+                        className="px-3.5 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-black text-xs inline-flex items-center gap-1"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        استبدال القديم
+                      </button>
+                      <button
+                        onClick={() => handleRequest(r.id, 'REJECT')}
+                        className="px-3.5 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 font-bold text-xs inline-flex items-center gap-1"
+                      >
+                        <X className="w-4 h-4" />
+                        رفض
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
+
+            {requests.length === 0 && (
+              <div className="py-12 text-center text-slate-500 text-sm">
+                لا توجد طلبات تغيير أجهزة حتى الآن.
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* ==================== TAB 3: BOOK & VERSIONS ==================== */}
+      {tab === 'BOOK' && (
+        <section className="bg-slate-900/90 border border-slate-800 rounded-3xl p-6 space-y-4 max-w-2xl">
+          <h2 className="font-black text-lg flex items-center gap-2">
             <Upload className="w-5 h-5 text-emerald-400" />
-            رفع أو تحديث ملف الكتاب (PDF خاص)
+            رفع أو تحديث ملف الكتاب (PDF خاص ومشفّر)
           </h2>
-          <form onSubmit={handleUploadBook} className="space-y-3">
+          <p className="text-xs text-slate-400">
+            يُحفظ الملف داخل Supabase Private Storage Bucket ولا يوجد له أي رابط عام.
+          </p>
+          <form onSubmit={handleUploadBook} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <input
                 value={bookTitle}
@@ -411,6 +792,12 @@ export default function AdminPage() {
               />
             </div>
             <input
+              value={bookSubtitle}
+              onChange={(e) => setBookSubtitle(e.target.value)}
+              placeholder="وصف قصير يظهر أعلى القارئ"
+              className="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm outline-none focus:border-emerald-400"
+            />
+            <input
               type="file"
               accept="application/pdf"
               onChange={(e) => setBookFile(e.target.files?.[0] || null)}
@@ -419,129 +806,14 @@ export default function AdminPage() {
             <button
               disabled={uploading}
               type="submit"
-              className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-sm inline-flex items-center justify-center gap-2 transition"
+              className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-sm inline-flex items-center justify-center gap-2 transition"
             >
               {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
               حفظ / رفع الإصدار الجديد
             </button>
           </form>
         </section>
-      </div>
-
-      {/* Keys Table */}
-      <section className="bg-slate-900/90 border border-slate-800 rounded-3xl p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="font-black text-base">جميع المفاتيح ({filteredKeys.length})</h2>
-          <div className="relative w-full sm:w-64">
-            <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="بحث بالاسم أو المفتاح..."
-              className="w-full pr-9 pl-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs outline-none focus:border-sky-400"
-            />
-          </div>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-right text-sm">
-            <thead>
-              <tr className="text-slate-400 text-xs border-b border-slate-800">
-                <th className="py-2.5 px-2">الزبون</th>
-                <th className="py-2.5 px-2">المفتاح</th>
-                <th className="py-2.5 px-2">الجهاز المربوط</th>
-                <th className="py-2.5 px-2">الحالة</th>
-                <th className="py-2.5 px-2 text-left">إجراءات</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/70">
-              {filteredKeys.map((k) => (
-                <tr key={k.id} className="hover:bg-slate-800/30">
-                  <td className="py-3 px-2">
-                    <div className="font-bold text-white">{k.buyer_name}</div>
-                    {k.buyer_phone && <div className="text-xs text-slate-400">{k.buyer_phone}</div>}
-                  </td>
-                  <td className="py-3 px-2">
-                    <button
-                      onClick={() => {
-                        navigator.clipboard.writeText(k.license_key);
-                        showToast('تم نسخ المفتاح ✓');
-                      }}
-                      dir="ltr"
-                      className="font-mono text-xs bg-slate-950 border border-slate-700 px-2.5 py-1 rounded-lg text-sky-300 inline-flex items-center gap-1.5 hover:border-sky-400"
-                    >
-                      {k.license_key}
-                      <Copy className="w-3 h-3" />
-                    </button>
-                  </td>
-                  <td className="py-3 px-2 text-xs text-slate-300">
-                    {k.device_label ? (
-                      <div>
-                        <div className="text-amber-300 font-bold">{k.device_label}</div>
-                        <div className="text-slate-500">{k.last_ip || ''}</div>
-                      </div>
-                    ) : (
-                      <span className="text-slate-500">لم يُفعّل بعد</span>
-                    )}
-                  </td>
-                  <td className="py-3 px-2">
-                    <span
-                      className={`px-2.5 py-1 rounded-full text-xs font-bold ${
-                        k.is_active
-                          ? 'bg-emerald-500/15 text-emerald-300'
-                          : 'bg-rose-500/15 text-rose-300'
-                      }`}
-                    >
-                      {k.is_active ? 'نشط' : 'موقوف'}
-                    </span>
-                  </td>
-                  <td className="py-3 px-2">
-                    <div className="flex items-center justify-end gap-1.5">
-                      <button
-                        onClick={() => copyDmMessage(k)}
-                        title="نسخ رسالة التسليم للزبون"
-                        className="p-2 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300"
-                      >
-                        <MessageSquare className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={() => keyAction(k.id, 'RESET_DEVICE')}
-                        title="فك ارتباط الجهاز"
-                        className="p-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300"
-                      >
-                        <RotateCcw className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={() => keyAction(k.id, 'TOGGLE_ACTIVE', { isActive: !k.is_active })}
-                        title={k.is_active ? 'إيقاف المفتاح' : 'تفعيل المفتاح'}
-                        className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
-                      >
-                        <Ban className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={() => {
-                          if (confirm(`حذف مفتاح ${k.buyer_name}؟`)) keyAction(k.id, 'DELETE');
-                        }}
-                        title="حذف"
-                        className="p-2 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-              {filteredKeys.length === 0 && (
-                <tr>
-                  <td colSpan={5} className="py-8 text-center text-slate-500 text-sm">
-                    لا توجد مفاتيح بعد — ابدأ بتوليد أول مفتاح من الأعلى!
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
+      )}
     </div>
   );
 }
